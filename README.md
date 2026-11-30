@@ -63,7 +63,7 @@ python manage.py wait_for_resources --db --cache
 - `--minio`: Wait for Minio (S3 storage)
 - `--s3`: Wait for the bucket of every S3-backed storage in `STORAGES` (`storages.backends.s3.S3Storage`, `S3Boto3Storage` or a subclass). Each bucket is checked with `HeadBucket` using that storage's own client, so its endpoint, credentials, region and addressing style apply; the credentials need `s3:ListBucket` on the bucket. Non-S3 storages are skipped; with none configured it prints a warning and does not wait. On Django < 4.2 only the default storage is checked. Requires `django-storages[s3]`; it is not a banjo-utils runtime dependency
 - `--celery-broker`: Wait for the Celery broker at `CELERY_BROKER_URL` (requires `kombu`, installed with celery; it is not a banjo-utils runtime dependency)
-- `--timeout`: Set max wait time (seconds)
+- `--timeout`: Set max wait time (seconds, default 600). If a resource is still unavailable when it runs out, the command fails with `CommandError` naming that resource and exits with status 1
 
 **Examples:**
 ```bash
