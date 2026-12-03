@@ -1,5 +1,16 @@
 # Changelog
 
+## [v0.4.0](https://github.com/toggle-corp/banjo-utils/compare/v0.3.0..v0.4.0) - 2026-12-03
+### Changes:
+
+#### 🐛 Bug Fixes
+
+- *(wait_for_resources)* [**breaking**] Exit non-zero on timeout ([#7](https://github.com/toggle-corp/banjo-utils/issues/7)) - ([308d7f2](https://github.com/toggle-corp/banjo-utils/commit/308d7f2da7ccdcac61b2f4e6e1a966dc1f3a73f9))
+
+### 🍻 Pull Requests (1)
+- (#7) [Fix(wait_for_resources)!: exit non-zero on timeout](https://github.com/toggle-corp/banjo-utils/pull/7)
+
+
 ## [v0.3.0](https://github.com/toggle-corp/banjo-utils/compare/v0.2.0..v0.3.0) - 2026-11-18
 ### Changes:
 
