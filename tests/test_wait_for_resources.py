@@ -13,7 +13,7 @@ from unittest.mock import MagicMock, PropertyMock, patch
 import django
 import pytest
 from botocore.exceptions import ClientError, EndpointConnectionError
-from django.core.management import call_command
+from django.core.management import call_command, execute_from_command_line
 from django.core.management.base import CommandError
 from django.db.utils import OperationalError
 from kombu.exceptions import OperationalError as KombuOperationalError
@@ -108,17 +108,59 @@ def test_minio_skipped_when_no_endpoint(mock_sleep: MagicMock, settings: LazySet
     mock_sleep.assert_not_called()
 
 
+def raise_timeout(_: float):
+    raise TimeoutException
+
+
 @patch("banjo_utils.management.commands.wait_for_resources.connections")
-@patch("time.sleep")
-def test_timeout_handled(mock_sleep: MagicMock, mock_connections: dict[str, Any]):
+@patch("time.sleep", side_effect=raise_timeout)
+def test_timeout_raises_command_error(mock_sleep: MagicMock, mock_connections: dict[str, Any]):
     mock_connections["default"].ensure_connection.side_effect = OperationalError
 
-    def raise_timeout(_):
-        raise TimeoutException
+    with pytest.raises(CommandError, match=r"^Timed out after 600 seconds waiting for DB$"):
+        run_command("--db")
 
-    mock_sleep.side_effect = raise_timeout
-    _, err = run_command("--db")
-    assert "Timed out" in err
+
+@patch("banjo_utils.management.commands.wait_for_resources.connections")
+@patch("banjo_utils.management.commands.wait_for_resources.cache")
+@patch("time.sleep", side_effect=raise_timeout)
+def test_timeout_names_pending_resources(
+    mock_sleep: MagicMock,
+    mock_cache: MagicMock,
+    mock_connections: dict[str, Any],
+    settings: LazySettings,
+):
+    settings.CELERY_BROKER_URL = "amqp://guest:guest@rabbitmq:5672//"
+    mock_connections["default"].ensure_connection.return_value = None
+    mock_cache.get.return_value = None
+
+    with pytest.raises(
+        CommandError,
+        match=r"^Timed out after 30 seconds waiting for Cache \(not checked: Celery broker\)$",
+    ):
+        run_command("--db", "--cache", "--celery-broker", "--timeout", "30")
+
+
+@patch("banjo_utils.management.commands.wait_for_resources.connections")
+def test_timeout_exits_non_zero(mock_connections: dict[str, Any], capsys: pytest.CaptureFixture[str]):
+    # Real SIGALRM: the 1 second alarm fires during the first 2 second retry wait.
+    mock_connections["default"].ensure_connection.side_effect = OperationalError
+
+    with pytest.raises(SystemExit) as exc_info:
+        execute_from_command_line(["manage.py", "wait_for_resources", "--db", "--timeout", "1"])
+
+    assert exc_info.value.code == 1
+    assert "CommandError: Timed out after 1 seconds waiting for DB" in capsys.readouterr().err
+
+
+@patch("banjo_utils.management.commands.wait_for_resources.connections")
+def test_success_exits_zero(mock_connections: dict[str, Any], capsys: pytest.CaptureFixture[str]):
+    mock_connections["default"].ensure_connection.return_value = None
+
+    # No SystemExit: manage.py returns normally and the process exits 0.
+    execute_from_command_line(["manage.py", "wait_for_resources", "--db", "--timeout", "1"])
+
+    assert "DB is available" in capsys.readouterr().out
 
 
 @patch("banjo_utils.management.commands.wait_for_resources.connections")
@@ -211,21 +253,17 @@ def test_wait_for_s3_retries_then_succeeds(mock_sleep: MagicMock, s3_client: Mag
 
 
 @requires_django_storages_setting
-@patch("time.sleep")
+@patch("time.sleep", side_effect=raise_timeout)
 def test_wait_for_s3_timeout(mock_sleep: MagicMock, s3_client: MagicMock, settings: LazySettings):
     settings.STORAGES = storages_setting(media="media")
     s3_client.head_bucket.side_effect = EndpointConnectionError(endpoint_url="http://minio:9000/media")
 
-    def raise_timeout(_):
-        raise TimeoutException
+    out, err = StringIO(), StringIO()
+    with pytest.raises(CommandError, match=r"^Timed out after 600 seconds waiting for S3$"):
+        call_command("wait_for_resources", "--s3", stdout=out, stderr=err)
 
-    mock_sleep.side_effect = raise_timeout
-
-    out, err = run_command("--s3")
-
-    assert "not available: EndpointConnectionError" in out
-    assert "S3 is available" not in out
-    assert "Timed out" in err
+    assert "not available: EndpointConnectionError" in out.getvalue()
+    assert "S3 is available" not in out.getvalue()
 
 
 @requires_django_storages_setting

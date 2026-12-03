@@ -220,20 +220,30 @@ class Command(BaseCommand):
     @override
     def handle(self, *_: Any, **kwargs: Any) -> None:
         timeout = kwargs["timeout"]
+        checks = [
+            (label, wait)
+            for option, label, wait in (
+                ("db", "DB", self.wait_for_db),
+                ("minio", "Minio", self.wait_for_minio),
+                ("s3", "S3", self.wait_for_s3),
+                ("cache", "Cache", self.wait_for_cache),
+                ("celery_broker", "Celery broker", self.wait_for_celery_broker),
+            )
+            if kwargs.get(option)
+        ]
+        pending = [label for label, _ in checks]
         signal.signal(signal.SIGALRM, timeout_handler)
         signal.alarm(timeout)
         try:
-            if kwargs.get("db"):
-                self.wait_for_db()
-            if kwargs.get("minio"):
-                self.wait_for_minio()
-            if kwargs.get("s3"):
-                self.wait_for_s3()
-            if kwargs.get("cache"):
-                self.wait_for_cache()
-            if kwargs.get("celery_broker"):
-                self.wait_for_celery_broker()
-        except TimeoutException:
-            self.stderr.write(self.style.ERROR("Timed out while waiting for resources."))
+            for label, wait in checks:
+                wait()
+                pending.remove(label)
+        except TimeoutException as e:
+            if not pending:
+                return
+            message = f"Timed out after {timeout} seconds waiting for {pending[0]}"
+            if pending[1:]:
+                message += f" (not checked: {', '.join(pending[1:])})"
+            raise CommandError(message) from e
         finally:
             signal.alarm(0)
